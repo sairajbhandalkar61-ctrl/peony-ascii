@@ -4,17 +4,23 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Peony — Typographic Silk Art</title>
-  <meta name="description" content="Procedural 3D-shaded peony blossoms woven from luminous typography, flowing silk threads, fBM mist, and multi-scale bloom." />
+  <meta name="description" content="Real-time 3D motion-animated ASCII peony blossom and high-resolution procedural typographic peony artwork." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <div id="app" class="app">
+  <div id="app" class="app is-3d">
     <!-- Full-viewport dark stage -->
     <main id="stage" class="stage" aria-label="Procedural typographic peony canvas">
-      <div id="canvas-wrap" class="canvas-wrap">
+      <!-- Real-time 3D ASCII peony mode -->
+      <div id="peony3d-wrap" class="peony3d-wrap">
+        <canvas id="peony3d-canvas"></canvas>
+      </div>
+
+      <!-- High-resolution 1080x1920 procedural poster mode -->
+      <div id="canvas-wrap" class="canvas-wrap" hidden>
         <canvas id="art-canvas" width="1080" height="1920"></canvas>
         <canvas id="motion-canvas" width="1080" height="1920" aria-hidden="true"></canvas>
 
@@ -32,14 +38,14 @@
         </div>
 
         <!-- Subtle loading overlay inside canvas frame -->
-        <div id="loading-overlay" class="loading-overlay" aria-live="polite">
+        <div id="loading-overlay" class="loading-overlay is-hidden" aria-live="polite">
           <div class="loader-ring"></div>
           <p id="loading-stage" class="loading-stage">Initializing atelier…</p>
           <div class="loader-bar"><div id="loading-fill" class="loader-fill"></div></div>
         </div>
       </div>
 
-      <!-- Crisp typography loupe magnifier -->
+      <!-- Crisp typography loupe magnifier (poster modes) -->
       <div id="loupe" class="loupe" hidden aria-hidden="true">
         <canvas id="loupe-canvas" width="240" height="240"></canvas>
         <div id="loupe-meta" class="loupe-meta"></div>
@@ -54,17 +60,18 @@
         <span class="brand-sep">//</span>
         <span class="brand-sub">ASCII SILK</span>
       </div>
-      <div id="render-meta" class="brand-meta">1080 × 1920 · seed 23</div>
+      <div id="render-meta" class="brand-meta">Live 3D ASCII · 60 FPS</div>
       <div class="segmented brand-modes" role="group" aria-label="Render mode">
-        <button type="button" class="seg-btn is-active" data-mode="ascii" title="Typographic ASCII render">ASCII</button>
-        <button type="button" class="seg-btn" data-mode="split" title="Compare shaded vs ASCII (S)">Split</button>
-        <button type="button" class="seg-btn" data-mode="shaded" title="Underlying 3D-shaded render">Shaded</button>
+        <button type="button" class="seg-btn is-active" data-mode="3d" title="Real-time 3D ASCII animation (1)">3D</button>
+        <button type="button" class="seg-btn" data-mode="ascii" title="Typographic ASCII poster (2)">ASCII</button>
+        <button type="button" class="seg-btn" data-mode="split" title="Compare shaded vs ASCII (3 / S)">Split</button>
+        <button type="button" class="seg-btn" data-mode="shaded" title="Underlying 3D-shaded render (4)">Shaded</button>
       </div>
     </header>
 
     <!-- Sleek top-right action dock -->
     <nav class="dock" aria-label="Canvas controls">
-      <button type="button" id="btn-loupe" class="icon-btn" title="Typography Loupe (L)" aria-pressed="false">
+      <button type="button" id="btn-loupe" class="icon-btn poster-only" title="Typography Loupe (L)" aria-pressed="false">
         <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="9" cy="9" r="5.5" />
           <path d="M13.5 13.5L17.5 17.5" />
@@ -73,14 +80,14 @@
         <span class="btn-label">Loupe</span>
       </button>
 
-      <button type="button" id="btn-motion" class="icon-btn is-active" title="Ambient Live Motion (Space)" aria-pressed="true">
+      <button type="button" id="btn-motion" class="icon-btn is-active poster-only" title="Ambient Live Motion (Space)" aria-pressed="true">
         <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M10 2.5L11.6 7.4L16.5 9L11.6 10.6L10 15.5L8.4 10.6L3.5 9L8.4 7.4L10 2.5Z" />
         </svg>
         <span class="btn-label">Live</span>
       </button>
 
-      <button type="button" id="btn-fit" class="icon-btn" title="Toggle Fit / Fill (F)" aria-pressed="false">
+      <button type="button" id="btn-fit" class="icon-btn poster-only" title="Toggle Fit / Fill (F)" aria-pressed="false">
         <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M3 7.5V3h4.5M12.5 3H17v4.5M17 12.5V17h-4.5M7.5 17H3v-4.5" />
         </svg>
@@ -106,12 +113,43 @@
       </button>
     </nav>
 
+    <!-- Minimal floating 3D motion control bar -->
+    <div id="motion-bar" class="motion-bar" role="toolbar" aria-label="3D peony motion controls">
+      <button type="button" id="btn-3d-rotate" class="bar-btn is-active" title="Toggle Auto-Rotate (A)" aria-pressed="true">
+        <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M16.5 10a6.5 6.5 0 11-2-4.7" />
+          <path d="M16.5 4.2v3.3h-3.3" />
+        </svg>
+        <span>Rotate</span>
+      </button>
+
+      <button type="button" id="btn-3d-bloom" class="bar-btn is-active" title="Bloom or Close petals (B)" aria-pressed="true">
+        <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M10 17v-5" />
+          <path d="M10 12c-3.5 0-5.5-2.5-5.5-5.8 2.4 0 4.3 1.1 5.5 3.1 1.2-2 3.1-3.1 5.5-3.1 0 3.3-2 5.8-5.5 5.8z" />
+          <path d="M10 9.3c-1.4-2.1-1.3-4.3 0-6.3 1.3 2 1.4 4.2 0 6.3z" />
+        </svg>
+        <span id="label-3d-bloom">Close</span>
+      </button>
+
+      <button type="button" id="btn-3d-color" class="bar-btn is-active" title="Toggle Color vs Monochrome ASCII (M)" aria-pressed="true">
+        <span class="color-dot" aria-hidden="true"></span>
+        <span id="label-3d-color">Color</span>
+      </button>
+
+      <label class="bar-speed" title="Animation speed">
+        <span>Speed</span>
+        <input type="range" id="ctrl-3d-speed" min="0.2" max="2.5" step="0.1" value="1.0" aria-label="Animation speed" />
+        <output id="out-3d-speed">1.0×</output>
+      </label>
+    </div>
+
     <!-- Collapsible customize drawer -->
     <aside id="panel" class="panel" hidden aria-label="Artwork parameters">
       <div class="panel-head">
         <div>
           <h2>Atelier Controls</h2>
-          <p>Live post-processing &amp; procedural seed</p>
+          <p>Palette, post-processing &amp; procedural seed</p>
         </div>
         <button type="button" id="btn-panel-close" class="panel-close" aria-label="Close panel">
           <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
@@ -121,6 +159,11 @@
       </div>
 
       <div class="panel-body">
+        <section class="control-group">
+          <h3>Palette</h3>
+          <div id="palette-grid" class="palette-grid"></div>
+        </section>
+
         <section class="control-group">
           <h3>Light &amp; Exposure</h3>
 
@@ -188,11 +231,6 @@
         </section>
 
         <section class="control-group">
-          <h3>Palette</h3>
-          <div id="palette-grid" class="palette-grid"></div>
-        </section>
-
-        <section class="control-group">
           <h3>Procedural Scene</h3>
 
           <label class="slider-row">
@@ -220,7 +258,7 @@
     <!-- Subtle bottom-right zoom & status hint -->
     <footer class="hints">
       <button type="button" id="btn-zoom-reset" class="zoom-pill" hidden title="Reset zoom & pan">100%</button>
-      <span class="hint-text">Scroll zoom · Drag pan · <kbd>L</kbd> loupe · <kbd>S</kbd> split · <kbd>C</kbd> tune</span>
+      <span id="hint-text" class="hint-text">Move to tilt · Click for ripple · <kbd>B</kbd> bloom · <kbd>M</kbd> mono · <kbd>A</kbd> rotate</span>
     </footer>
   </div>
 

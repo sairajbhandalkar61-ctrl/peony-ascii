@@ -1,23 +1,25 @@
 # Peony — ASCII Silk
 
-Interactive web port of a procedural 3D-shaded peony artwork woven from luminous typography, flowing silk threads, ribbed stems and leaves, domain-warped fBM mist, star sparkles, and multi-scale bloom.
+Interactive web artwork featuring both a **real-time 60 FPS 3D motion-animated ASCII peony** and a **high-resolution (`1080×1920`) procedural typographic peony poster**. Zero build step, zero npm dependencies — deploys directly on GitHub Pages.
+
+## Live Demo
+https://sairajbhandalkar61-ctrl.github.io/peony-ascii/
 
 ## Features
-- **Faithful procedural engine** (`src/engine.js`) — layered 3D peony petals with Z-buffer and multi-radius fold ambient occlusion, silk warp, explicit + curled silk threads, stems/leaves/risers, fBM mist veil, star sparkles, multi-scale bloom, and 3×5 edge-matched ASCII typography.
-- **Off-thread rendering** (`src/worker.js`) — runs heavy scene generation in a Web Worker with cached scene/bloom stages and live progress reporting (with a main-thread fallback).
-- **ASCII / Split / Shaded views** — drag the split divider to compare the underlying 3D shader against the typographic grid.
-- **Typography Loupe (`L`)** — inspect individual characters, material layers (`petal`, `thread`, `stem`, `mist`, `sparkle`), and contour edge glyphs at high resolution.
-- **Atelier Controls (`C`)** — live bloom, glow tint, brightness, sharpness, cell fill, edge glyphs, custom material words, 4 palettes (`Peony Rose`, `Moon Orchid`, `Velvet Noir`, `Ivory Silk`), silk warp, and seed.
-- **Ambient Live Motion (`Space`)** — subtle twinkling star sparkles, breathing bloom aura, and drifting silk motes (pause for exact static frame).
-- **PNG Export (`E`)** — download the full `1080×1920` artwork.
+### Real-Time 3D ASCII Peony (`3D` mode — default)
+- **Procedural 3D botany (`src/peony3d.js`)** — 56 curved petals arranged along a Fibonacci/phyllotaxis golden-angle spiral (`137.5°`), dense ruffled inner center with 34 golden stamen filaments, 5 calyx sepals, curved S-bend stem, 3 arching keeled leaves, and orbiting pollen motes.
+- **Organic blooming cycle & idle loop** — staggered unfurling from outer guard petals into the heart on load, followed by gentle 3D rotation, wind sway, and spiraling breathing petal motion.
+- **Zero-dependency Z-buffered 3D-to-ASCII renderer** — converts smooth vertex-interpolated normals, Fresnel rim light, base-to-tip ambient occlusion, and depth cueing into `" .:-=+*#%@"` at 60 FPS with soft crimson/rose-to-blush gradients and muted sage green foliage.
+- **Interactive motion** — smooth mouse/touch parallax tilt, click/tap breeze ripple + sparkle burst, and a minimal floating control bar (**Rotate**, **Bloom/Close**, **Color/Mono**, **Speed**).
+
+### High-Resolution Typographic Poster (`ASCII` / `Split` / `Shaded` modes)
+- **Faithful procedural engine (`src/engine.js`)** — layered 3D peony petals with multi-radius fold AO, silk warp, explicit + curled threads, stems/leaves/risers, domain-warped fBM mist, sparkles, multi-scale bloom, and 3×5 edge-matched ASCII typography inside a Web Worker (`src/worker.js`).
+- **Interactive inspection** — draggable `Shaded` vs `ASCII` split divider, high-DPI Typography Loupe (`L`), Atelier Controls (`C`), 4 palettes (`Peony Rose`, `Moon Orchid`, `Velvet Noir`, `Ivory Silk`), custom material words, and PNG export (`E`).
 
 ## Local Development
-Pure ES modules, zero npm dependencies.
-
 ```bash
 npm start
 # or
 python -m http.server 8765
 ```
-
 Open `http://localhost:8765`.

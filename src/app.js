@@ -14,7 +14,6 @@ import {
   STEM_M,
   PETAL_M,
   THREAD_M,
-  SPARK_M,
   MATERIAL_NAMES,
   FLOWERS,
   FRAME_WIDTH,
@@ -31,6 +30,8 @@ import {
   compositeShadedPixels,
 } from './engine.js';
 
+import { Peony3D } from './peony3d.js';
+
 const FONT_STACK = '"JetBrains Mono", "Consolas", "Courier New", "DejaVu Sans Mono", Menlo, monospace';
 const CELL_W = 4; // Matches bold 7px Consolas/JetBrains Mono advance at 1080px width (cols = 270)
 const CELL_H = Math.max(1, Math.round(Math.round(CHAR_SIZE) * LINE_HEIGHT)); // 6px (rows = 320)
@@ -41,7 +42,7 @@ const GRID_H = ROWS * CELL_H;
 
 const state = {
   params: structuredClone(DEFAULT_PARAMS),
-  mode: 'ascii', // 'ascii' | 'split' | 'shaded'
+  mode: '3d', // '3d' | 'ascii' | 'split' | 'shaded'
   splitPos: 0.5,
   loupe: false,
   motion: true,
@@ -55,7 +56,8 @@ const state = {
   sparkles: [],
   paletteId: DEFAULT_PARAMS.palette,
   rendering: false,
-  pendingRender: false,
+  posterInitialized: false,
+  posterDirty: false,
   requestId: 0,
 };
 
@@ -73,6 +75,8 @@ const shadedCtx = shadedCanvas.getContext('2d');
 // DOM references
 const appEl = document.getElementById('app');
 const stageEl = document.getElementById('stage');
+const peony3dWrapEl = document.getElementById('peony3d-wrap');
+const peony3dCanvas = document.getElementById('peony3d-canvas');
 const canvasWrapEl = document.getElementById('canvas-wrap');
 const artCanvas = document.getElementById('art-canvas');
 const artCtx = artCanvas.getContext('2d');
@@ -90,6 +94,16 @@ const loupeCtx = loupeCanvas.getContext('2d');
 const loupeMetaEl = document.getElementById('loupe-meta');
 
 const renderMetaEl = document.getElementById('render-meta');
+const hintTextEl = document.getElementById('hint-text');
+const motionBarEl = document.getElementById('motion-bar');
+const btn3dRotate = document.getElementById('btn-3d-rotate');
+const btn3dBloom = document.getElementById('btn-3d-bloom');
+const label3dBloom = document.getElementById('label-3d-bloom');
+const btn3dColor = document.getElementById('btn-3d-color');
+const label3dColor = document.getElementById('label-3d-color');
+const ctrl3dSpeed = document.getElementById('ctrl-3d-speed');
+const out3dSpeed = document.getElementById('out-3d-speed');
+
 const panelEl = document.getElementById('panel');
 const btnControls = document.getElementById('btn-controls');
 const btnPanelClose = document.getElementById('btn-panel-close');
@@ -129,7 +143,40 @@ const outputs = {
   silk: document.getElementById('out-silk'),
 };
 
-// Build crisp monospace glyph atlas + normalized 3x5 edge-matching shape vectors.
+// Instantiate real-time 3D ASCII Peony renderer
+const peony3d = new Peony3D(peony3dCanvas, {
+  paletteId: state.params.palette,
+  fontStack: FONT_STACK,
+  onStateChange: sync3dBar,
+});
+
+function sync3dBar() {
+  btn3dRotate.classList.toggle('is-active', peony3d.autoRotate);
+  btn3dRotate.setAttribute('aria-pressed', String(peony3d.autoRotate));
+
+  const isOpen = peony3d.bloomTarget > 0.5;
+  btn3dBloom.classList.toggle('is-active', isOpen);
+  btn3dBloom.setAttribute('aria-pressed', String(isOpen));
+  label3dBloom.textContent = isOpen ? 'Close' : 'Bloom';
+
+  btn3dColor.classList.toggle('is-active', peony3d.colorMode);
+  btn3dColor.setAttribute('aria-pressed', String(peony3d.colorMode));
+  label3dColor.textContent = peony3d.colorMode ? 'Color' : 'Mono';
+}
+
+function updateMetaAndHints() {
+  if (state.mode === '3d') {
+    renderMetaEl.textContent = `Live 3D ASCII · ${peony3d.cols}×${peony3d.rows}`;
+    hintTextEl.innerHTML =
+      'Move to tilt · Click for ripple · <kbd>B</kbd> bloom · <kbd>M</kbd> mono · <kbd>A</kbd> rotate';
+  } else {
+    renderMetaEl.textContent = `${WIDTH} × ${HEIGHT} · seed ${state.params.seed}`;
+    hintTextEl.innerHTML =
+      'Scroll zoom · Drag pan · <kbd>L</kbd> loupe · <kbd>S</kbd> split · <kbd>C</kbd> tune';
+  }
+}
+
+// Build crisp monospace glyph atlas + normalized 3x5 edge-matching shape vectors (poster modes).
 function buildAtlas(words) {
   const allText = ' ' + Object.values(words).join('') + EDGE_CHARS;
   const uniqueChars = Array.from(new Set(allText)).sort();
@@ -142,7 +189,6 @@ function buildAtlas(words) {
   c.height = CELL_H;
   const ctx = c.getContext('2d', { willReadFrequently: true });
 
-  // Higher-resolution canvas for cleaner 3x5 edge shape extraction
   const [sw, sh] = CELL_SAMPLES;
   const hiScale = 4;
   const hc = document.createElement('canvas');
@@ -173,7 +219,6 @@ function buildAtlas(words) {
       atlas[base + p] = img[p * 4];
     }
 
-    // High-res area-averaged 3x5 shape vector for accurate edge direction matching
     hctx.fillStyle = '#000';
     hctx.fillRect(0, 0, hc.width, hc.height);
     hctx.fillStyle = '#fff';
@@ -235,7 +280,7 @@ function buildAtlas(words) {
   return info;
 }
 
-// Worker setup with graceful main-thread fallback (e.g. file://)
+// Worker setup with graceful main-thread fallback
 let worker = null;
 let mainSceneCache = null;
 let mainSceneKey = '';
@@ -278,6 +323,12 @@ function setLoading(visible, stage, pct) {
 }
 
 function requestRender(showOverlay = false) {
+  if (state.mode === '3d') {
+    state.posterDirty = true;
+    return;
+  }
+  state.posterInitialized = true;
+  state.posterDirty = false;
   const id = ++state.requestId;
   state.rendering = true;
   if (showOverlay || !state.grid) {
@@ -295,7 +346,7 @@ function requestRender(showOverlay = false) {
     atlasInfo,
   };
 
-  renderMetaEl.textContent = `${WIDTH} × ${HEIGHT} · seed ${state.params.seed}`;
+  updateMetaAndHints();
 
   if (worker) {
     worker.postMessage({ id, type: 'render', payload });
@@ -361,7 +412,7 @@ function applyRenderResult(res) {
   compositeDisplayCanvas(artCtx);
   setLoading(false);
 
-  if (state.loupe && lastPointer.inside) {
+  if (state.loupe && lastPointer.inside && state.mode !== '3d') {
     updateLoupe(lastPointer.clientX, lastPointer.clientY);
   }
 }
@@ -406,7 +457,7 @@ function compositeDisplayCanvas(ctx) {
     ctx.drawImage(asciiCanvas, 0, 0);
   } else if (state.mode === 'shaded') {
     ctx.drawImage(shadedCanvas, 0, 0);
-  } else {
+  } else if (state.mode === 'split') {
     const splitX = Math.round(WIDTH * state.splitPos);
     ctx.save();
     ctx.beginPath();
@@ -426,7 +477,7 @@ function compositeDisplayCanvas(ctx) {
   drawHud(ctx);
 }
 
-// Ambient 60fps living shimmer overlay (twinkling sparkles + breathing aura + drifting silk motes)
+// Ambient 60fps living shimmer overlay (poster modes)
 const motes = Array.from({ length: 28 }, (_, i) => ({
   x: ((i * 37.3) % 100) / 100,
   y: ((i * 61.7) % 100) / 100,
@@ -445,16 +496,15 @@ const flowerAuraCenters = FLOWERS.map(([pos, size, , , shift]) => {
   };
 });
 
-let animStart = performance.now();
+const animStart = performance.now();
 function renderMotionFrame(now) {
   motionCtx.clearRect(0, 0, WIDTH, HEIGHT);
-  if (state.motion && state.grid) {
+  if (state.mode !== '3d' && state.motion && state.grid) {
     const t = (now - animStart) * 0.001;
     const pal = PALETTES[state.paletteId] || PALETTES.peony;
     const [pr, pg, pb] = pal.sparkleColor;
     const [br, bg, bb] = pal.rimColor;
 
-    // 1. Subtle breathing bloom warmth around the 3 peonies
     for (let i = 0; i < flowerAuraCenters.length; i++) {
       const f = flowerAuraCenters[i];
       const pulse = 0.035 + 0.025 * Math.sin(t * 0.72 + i * 2.1);
@@ -468,7 +518,6 @@ function renderMotionFrame(now) {
       motionCtx.fill();
     }
 
-    // 2. Twinkling star sparkles at exact projected scene coordinates
     for (let i = 0; i < state.sparkles.length; i++) {
       const sp = state.sparkles[i];
       const wave = 0.5 + 0.5 * Math.cos(TAU * (sp.phase + t * (0.14 + (i % 5) * 0.025)));
@@ -506,10 +555,9 @@ function renderMotionFrame(now) {
       motionCtx.restore();
     }
 
-    // 3. Delicate drifting silk light motes
     for (let i = 0; i < motes.length; i++) {
       const m = motes[i];
-      const y = ((m.y - t * m.speed) % 1 + 1) % 1;
+      const y = (((m.y - t * m.speed) % 1) + 1) % 1;
       const x = m.x + Math.sin(t * 0.45 + m.phase) * m.drift;
       const env = Math.sin(Math.PI * y);
       const a = env * (0.14 + 0.12 * Math.sin(t * 1.4 + m.phase));
@@ -523,9 +571,9 @@ function renderMotionFrame(now) {
   requestAnimationFrame(renderMotionFrame);
 }
 
-// Crisp high-DPI typography Loupe magnifier
+// Crisp high-DPI typography Loupe magnifier (poster modes)
 function updateLoupe(clientX, clientY) {
-  if (!state.loupe || !state.grid || !state.atlasInfo) {
+  if (state.mode === '3d' || !state.loupe || !state.grid || !state.atlasInfo) {
     loupeEl.hidden = true;
     return;
   }
@@ -542,7 +590,6 @@ function updateLoupe(clientX, clientY) {
   const centerCol = Math.floor(nx * COLS);
   const centerRow = Math.floor(ny * ROWS);
 
-  // Position loupe offset cleanly from pointer while staying inside viewport
   const lw = 248;
   const lh = 278;
   let lx = clientX;
@@ -556,7 +603,7 @@ function updateLoupe(clientX, clientY) {
 
   const { cols, rows, charGrid, cellKind, isEdge, frontRGB, backRGB } = state.grid;
   const { chars } = state.atlasInfo;
-  const size = loupeCanvas.width; // 240
+  const size = loupeCanvas.width;
   const spanCols = 13;
   const spanRows = 9;
   const drawCellW = size / spanCols;
@@ -599,7 +646,6 @@ function updateLoupe(clientX, clientY) {
     }
   }
 
-  // Highlight center inspected cell
   const cx = Math.floor(spanCols / 2) * drawCellW;
   const cy = Math.floor(spanRows / 2) * drawCellH;
   loupeCtx.strokeStyle = 'rgba(255, 212, 226, 0.78)';
@@ -615,10 +661,10 @@ function updateLoupe(clientX, clientY) {
   }
 }
 
-// Transform helpers (pan & zoom)
+// Transform helpers (pan & zoom in poster modes)
 function applyTransform() {
   canvasWrapEl.style.transform = `translate(${state.panX}px, ${state.panY}px) scale(${state.zoom})`;
-  if (Math.abs(state.zoom - 1) > 0.01 || Math.abs(state.panX) > 2 || Math.abs(state.panY) > 2) {
+  if (state.mode !== '3d' && (Math.abs(state.zoom - 1) > 0.01 || Math.abs(state.panX) > 2 || Math.abs(state.panY) > 2)) {
     btnZoomReset.hidden = false;
     btnZoomReset.textContent = `${Math.round(state.zoom * 100)}%`;
   } else {
@@ -638,11 +684,34 @@ function setMode(mode) {
   document.querySelectorAll('.seg-btn').forEach((btn) => {
     btn.classList.toggle('is-active', btn.dataset.mode === mode);
   });
+
+  const is3d = mode === '3d';
+  appEl.classList.toggle('is-3d', is3d);
+  peony3dWrapEl.hidden = !is3d;
+  canvasWrapEl.hidden = is3d;
+  motionBarEl.hidden = !is3d;
   splitDividerEl.hidden = mode !== 'split';
+
+  if (is3d) {
+    loupeEl.hidden = true;
+    btnZoomReset.hidden = true;
+    peony3d.resize();
+    peony3d.start();
+    updateMetaAndHints();
+    return;
+  }
+
+  peony3d.stop();
+  applyTransform();
   if (mode === 'split') {
     splitDividerEl.style.left = `${state.splitPos * 100}%`;
   }
-  compositeDisplayCanvas(artCtx);
+  if (!state.posterInitialized || state.posterDirty) {
+    requestRender(true);
+  } else {
+    compositeDisplayCanvas(artCtx);
+  }
+  updateMetaAndHints();
 }
 
 function setLoupe(enabled) {
@@ -651,7 +720,7 @@ function setLoupe(enabled) {
   btnLoupe.setAttribute('aria-pressed', String(enabled));
   stageEl.classList.toggle('is-loupe', enabled);
   if (!enabled) loupeEl.hidden = true;
-  else if (lastPointer.inside) updateLoupe(lastPointer.clientX, lastPointer.clientY);
+  else if (lastPointer.inside && state.mode !== '3d') updateLoupe(lastPointer.clientX, lastPointer.clientY);
 }
 
 function setMotion(enabled) {
@@ -675,6 +744,19 @@ function setPanelOpen(open) {
 }
 
 function exportPng() {
+  if (state.mode === '3d') {
+    peony3dCanvas.toBlob((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `peony-3d-ascii-${state.params.palette}.png`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }, 'image/png');
+    return;
+  }
+
   const exp = document.createElement('canvas');
   exp.width = WIDTH;
   exp.height = HEIGHT;
@@ -691,7 +773,7 @@ function exportPng() {
   }, 'image/png');
 }
 
-// Palette selector UI
+// Palette selector UI (shared live across 3D mode and poster modes!)
 function buildPaletteButtons() {
   paletteGridEl.innerHTML = '';
   for (const pal of Object.values(PALETTES)) {
@@ -707,10 +789,15 @@ function buildPaletteButtons() {
     btn.append(sw, label);
     btn.addEventListener('click', () => {
       state.params.palette = pal.id;
+      peony3d.setPalette(pal.id);
       paletteGridEl.querySelectorAll('.palette-btn').forEach((b) => {
         b.classList.toggle('is-active', b.dataset.palette === pal.id);
       });
-      requestRender(true);
+      if (state.mode !== '3d') {
+        requestRender(true);
+      } else {
+        state.posterDirty = true;
+      }
     });
     paletteGridEl.appendChild(btn);
   }
@@ -749,7 +836,7 @@ function scheduleRender(delay = 70, showOverlay = false) {
   renderDebounce = setTimeout(() => requestRender(showOverlay), delay);
 }
 
-// Wire controls
+// Wire mode & dock controls
 document.querySelectorAll('.seg-btn').forEach((btn) => {
   btn.addEventListener('click', () => setMode(btn.dataset.mode));
 });
@@ -761,6 +848,17 @@ btnControls.addEventListener('click', () => setPanelOpen(panelEl.hidden));
 btnPanelClose.addEventListener('click', () => setPanelOpen(false));
 btnZoomReset.addEventListener('click', resetView);
 
+// Wire 3D floating motion control bar
+btn3dRotate.addEventListener('click', () => peony3d.setAutoRotate(!peony3d.autoRotate));
+btn3dBloom.addEventListener('click', () => peony3d.toggleBloom());
+btn3dColor.addEventListener('click', () => peony3d.setColorMode(!peony3d.colorMode));
+ctrl3dSpeed.addEventListener('input', () => {
+  const v = Number(ctrl3dSpeed.value);
+  peony3d.setSpeed(v);
+  out3dSpeed.textContent = `${v.toFixed(1)}×`;
+});
+
+// Wire poster controls
 controls.bloom.addEventListener('input', () => {
   const v = Number(controls.bloom.value) / 100;
   state.params.bloom = v;
@@ -797,7 +895,7 @@ controls.edges.addEventListener('change', () => {
 });
 controls.hud.addEventListener('change', () => {
   state.params.showHud = controls.hud.checked;
-  compositeDisplayCanvas(artCtx);
+  if (state.mode !== '3d') compositeDisplayCanvas(artCtx);
 });
 
 const bindWordInput = (el, materialId) => {
@@ -813,7 +911,7 @@ bindWordInput(controls.wordSmoke, SMOKE_M);
 
 controls.username.addEventListener('input', () => {
   state.params.username = controls.username.value;
-  compositeDisplayCanvas(artCtx);
+  if (state.mode !== '3d') compositeDisplayCanvas(artCtx);
 });
 
 controls.silk.addEventListener('input', () => {
@@ -837,13 +935,21 @@ controls.rerender.addEventListener('click', () => {
 
 controls.reset.addEventListener('click', () => {
   state.params = structuredClone(DEFAULT_PARAMS);
+  peony3d.setPalette(DEFAULT_PARAMS.palette);
+  peony3d.setAutoRotate(true);
+  peony3d.setColorMode(true);
+  peony3d.setSpeed(1.0);
+  ctrl3dSpeed.value = '1.0';
+  out3dSpeed.textContent = '1.0×';
+  peony3d.bloom = 0.0;
+  peony3d.setBloomTarget(1.0);
   syncControlsFromParams();
-  setMode('ascii');
   resetView();
-  requestRender(true);
+  if (state.mode !== '3d') requestRender(true);
+  else state.posterDirty = true;
 });
 
-// Pointer interactions (pan, zoom, split divider, loupe)
+// Pointer interactions (3D parallax + click ripple OR poster pan/zoom/split/loupe)
 const lastPointer = { clientX: 0, clientY: 0, inside: false };
 let draggingStage = false;
 let draggingSplit = false;
@@ -881,6 +987,13 @@ splitDividerEl.addEventListener('keydown', (e) => {
 
 stageEl.addEventListener('pointerdown', (e) => {
   if (e.button !== 0 || draggingSplit) return;
+  if (state.mode === '3d') {
+    const rect = stageEl.getBoundingClientRect();
+    const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    const ny = ((e.clientY - rect.top) / rect.height) * 2 - 1;
+    peony3d.triggerPulse(nx, ny);
+    return;
+  }
   draggingStage = true;
   dragStartX = e.clientX;
   dragStartY = e.clientY;
@@ -894,6 +1007,15 @@ stageEl.addEventListener('pointermove', (e) => {
   lastPointer.clientX = e.clientX;
   lastPointer.clientY = e.clientY;
   lastPointer.inside = true;
+
+  if (state.mode === '3d') {
+    const rect = stageEl.getBoundingClientRect();
+    const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    const ny = ((e.clientY - rect.top) / rect.height) * 2 - 1;
+    peony3d.setPointerParallax(nx, ny);
+    return;
+  }
+
   if (draggingStage) {
     state.panX = panStartX + (e.clientX - dragStartX);
     state.panY = panStartY + (e.clientY - dragStartY);
@@ -914,9 +1036,11 @@ stageEl.addEventListener('pointerup', () => {
 stageEl.addEventListener('pointerleave', () => {
   lastPointer.inside = false;
   loupeEl.hidden = true;
+  if (state.mode === '3d') peony3d.clearParallax();
 });
 
 stageEl.addEventListener('dblclick', () => {
+  if (state.mode === '3d') return;
   if (state.zoom !== 1 || state.panX !== 0 || state.panY !== 0) {
     resetView();
   } else {
@@ -926,6 +1050,7 @@ stageEl.addEventListener('dblclick', () => {
 });
 
 stageEl.addEventListener('wheel', (e) => {
+  if (state.mode === '3d') return;
   e.preventDefault();
   const rect = stageEl.getBoundingClientRect();
   const cx = rect.left + rect.width / 2;
@@ -934,7 +1059,6 @@ stageEl.addEventListener('wheel', (e) => {
   const factor = Math.exp(-e.deltaY * 0.0014);
   const newZoom = Math.max(0.7, Math.min(6.0, oldZoom * factor));
   const ratio = newZoom / oldZoom;
-  // Zoom toward pointer position
   state.panX = (state.panX - (e.clientX - cx)) * ratio + (e.clientX - cx);
   state.panY = (state.panY - (e.clientY - cy)) * ratio + (e.clientY - cy);
   state.zoom = newZoom;
@@ -942,44 +1066,71 @@ stageEl.addEventListener('wheel', (e) => {
   if (state.loupe) updateLoupe(e.clientX, e.clientY);
 }, { passive: false });
 
-// Keyboard shortcuts (ignored while typing in inputs)
+window.addEventListener('resize', () => {
+  if (state.mode === '3d') {
+    peony3d.resize();
+    updateMetaAndHints();
+  }
+});
+
+// Keyboard shortcuts
 window.addEventListener('keydown', (e) => {
   const tag = e.target && e.target.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-  if (e.key === 'l' || e.key === 'L') {
-    setLoupe(!state.loupe);
+  if (e.key === '1') setMode('3d');
+  else if (e.key === '2') setMode('ascii');
+  else if (e.key === '3') setMode('split');
+  else if (e.key === '4') setMode('shaded');
+  else if (e.key === 'a' || e.key === 'A') {
+    if (state.mode === '3d') peony3d.setAutoRotate(!peony3d.autoRotate);
+  } else if (e.key === 'b' || e.key === 'B') {
+    if (state.mode === '3d') peony3d.toggleBloom();
+  } else if (e.key === 'm' || e.key === 'M') {
+    if (state.mode === '3d') peony3d.setColorMode(!peony3d.colorMode);
+  } else if (e.key === 'l' || e.key === 'L') {
+    if (state.mode !== '3d') setLoupe(!state.loupe);
   } else if (e.key === 's' || e.key === 'S') {
     setMode(state.mode === 'split' ? 'ascii' : 'split');
   } else if (e.key === 'c' || e.key === 'C') {
     setPanelOpen(panelEl.hidden);
   } else if (e.key === 'f' || e.key === 'F') {
-    setFill(!state.fill);
+    if (state.mode !== '3d') setFill(!state.fill);
   } else if (e.key === 'e' || e.key === 'E') {
     exportPng();
   } else if (e.key === 'r' || e.key === 'R') {
-    resetView();
+    if (state.mode === '3d') peony3d.triggerPulse(0, 0);
+    else resetView();
   } else if (e.key === ' ') {
     e.preventDefault();
-    setMotion(!state.motion);
+    if (state.mode === '3d') peony3d.setAutoRotate(!peony3d.autoRotate);
+    else setMotion(!state.motion);
   } else if (e.key === 'Escape') {
     if (!panelEl.hidden) setPanelOpen(false);
     else if (state.loupe) setLoupe(false);
   }
 });
 
-// Boot
+// Boot instantly into real-time 3D ASCII blooming animation!
 async function init() {
   buildPaletteButtons();
   syncControlsFromParams();
-  // Wait briefly for JetBrains Mono webfont so glyph atlas matches crisp font metrics
+  sync3dBar();
+
+  // Start 3D right away with fallback font, then refresh crisp metrics if JetBrains Mono loads
+  setMode('3d');
+  requestAnimationFrame(renderMotionFrame);
+
   if (document.fonts && document.fonts.ready) {
-    await Promise.race([
+    Promise.race([
       document.fonts.ready,
       new Promise((resolve) => setTimeout(resolve, 900)),
-    ]);
+    ]).then(() => {
+      if (state.mode === '3d') {
+        peony3d.resize();
+        updateMetaAndHints();
+      }
+    });
   }
-  requestAnimationFrame(renderMotionFrame);
-  requestRender(true);
 }
 
 init();
