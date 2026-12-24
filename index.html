@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Peony — Typographic Silk Art</title>
+  <meta name="description" content="Procedural 3D-shaded peony blossoms woven from luminous typography, flowing silk threads, fBM mist, and multi-scale bloom." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app" class="app">
+    <!-- Full-viewport dark stage -->
+    <main id="stage" class="stage" aria-label="Procedural typographic peony canvas">
+      <div id="canvas-wrap" class="canvas-wrap">
+        <canvas id="art-canvas" width="1080" height="1920"></canvas>
+        <canvas id="motion-canvas" width="1080" height="1920" aria-hidden="true"></canvas>
+
+        <!-- Split-view wipe divider -->
+        <div id="split-divider" class="split-divider" hidden role="slider" aria-label="Split view divider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" tabindex="0">
+          <div class="split-line"></div>
+          <div class="split-handle" title="Drag to compare ASCII vs Shaded">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 4L1.5 8L5 12" />
+              <path d="M11 4L14.5 8L11 12" />
+            </svg>
+          </div>
+          <span class="split-badge split-badge-left">SHADED</span>
+          <span class="split-badge split-badge-right">ASCII</span>
+        </div>
+
+        <!-- Subtle loading overlay inside canvas frame -->
+        <div id="loading-overlay" class="loading-overlay" aria-live="polite">
+          <div class="loader-ring"></div>
+          <p id="loading-stage" class="loading-stage">Initializing atelier…</p>
+          <div class="loader-bar"><div id="loading-fill" class="loader-fill"></div></div>
+        </div>
+      </div>
+
+      <!-- Crisp typography loupe magnifier -->
+      <div id="loupe" class="loupe" hidden aria-hidden="true">
+        <canvas id="loupe-canvas" width="240" height="240"></canvas>
+        <div id="loupe-meta" class="loupe-meta"></div>
+      </div>
+    </main>
+
+    <!-- Minimal top-left editorial identity + mode toggle -->
+    <header class="brand">
+      <div class="brand-title">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span>PEONY</span>
+        <span class="brand-sep">//</span>
+        <span class="brand-sub">ASCII SILK</span>
+      </div>
+      <div id="render-meta" class="brand-meta">1080 × 1920 · seed 23</div>
+      <div class="segmented brand-modes" role="group" aria-label="Render mode">
+        <button type="button" class="seg-btn is-active" data-mode="ascii" title="Typographic ASCII render">ASCII</button>
+        <button type="button" class="seg-btn" data-mode="split" title="Compare shaded vs ASCII (S)">Split</button>
+        <button type="button" class="seg-btn" data-mode="shaded" title="Underlying 3D-shaded render">Shaded</button>
+      </div>
+    </header>
+
+    <!-- Sleek top-right action dock -->
+    <nav class="dock" aria-label="Canvas controls">
+      <button type="button" id="btn-loupe" class="icon-btn" title="Typography Loupe (L)" aria-pressed="false">
+        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="9" cy="9" r="5.5" />
+          <path d="M13.5 13.5L17.5 17.5" />
+          <path d="M9 6.8v4.4M6.8 9h4.4" />
+        </svg>
+        <span class="btn-label">Loupe</span>
+      </button>
+
+      <button type="button" id="btn-motion" class="icon-btn is-active" title="Ambient Live Motion (Space)" aria-pressed="true">
+        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M10 2.5L11.6 7.4L16.5 9L11.6 10.6L10 15.5L8.4 10.6L3.5 9L8.4 7.4L10 2.5Z" />
+        </svg>
+        <span class="btn-label">Live</span>
+      </button>
+
+      <button type="button" id="btn-fit" class="icon-btn" title="Toggle Fit / Fill (F)" aria-pressed="false">
+        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 7.5V3h4.5M12.5 3H17v4.5M17 12.5V17h-4.5M7.5 17H3v-4.5" />
+        </svg>
+        <span class="btn-label">Fill</span>
+      </button>
+
+      <button type="button" id="btn-export" class="icon-btn" title="Download PNG (E)">
+        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M10 3v9.5M6.5 9.2L10 12.7l3.5-3.5" />
+          <path d="M3.5 14v1.8A1.2 1.2 0 004.7 17h10.6a1.2 1.2 0 001.2-1.2V14" />
+        </svg>
+        <span class="btn-label">PNG</span>
+      </button>
+
+      <button type="button" id="btn-controls" class="icon-btn" title="Customize parameters (C)" aria-expanded="false" aria-controls="panel">
+        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 5.5h8.5M15.5 5.5H17M3 10h2.5M9.5 10H17M3 14.5h9.5M16.5 14.5H17" />
+          <circle cx="13.5" cy="5.5" r="2" />
+          <circle cx="7.5" cy="10" r="2" />
+          <circle cx="14.5" cy="14.5" r="2" />
+        </svg>
+        <span class="btn-label">Tune</span>
+      </button>
+    </nav>
+
+    <!-- Collapsible customize drawer -->
+    <aside id="panel" class="panel" hidden aria-label="Artwork parameters">
+      <div class="panel-head">
+        <div>
+          <h2>Atelier Controls</h2>
+          <p>Live post-processing &amp; procedural seed</p>
+        </div>
+        <button type="button" id="btn-panel-close" class="panel-close" aria-label="Close panel">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+            <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="panel-body">
+        <section class="control-group">
+          <h3>Light &amp; Exposure</h3>
+
+          <label class="slider-row">
+            <div class="slider-head"><span>Bloom</span><output id="out-bloom">100%</output></div>
+            <input type="range" id="ctrl-bloom" min="0" max="200" step="1" value="100" />
+          </label>
+
+          <label class="slider-row">
+            <div class="slider-head"><span>Glow Tint</span><output id="out-glow">100%</output></div>
+            <input type="range" id="ctrl-glow" min="0" max="200" step="1" value="100" />
+          </label>
+
+          <label class="slider-row">
+            <div class="slider-head"><span>Brightness</span><output id="out-brightness">1.22</output></div>
+            <input type="range" id="ctrl-brightness" min="0.60" max="1.90" step="0.01" value="1.22" />
+          </label>
+
+          <label class="slider-row">
+            <div class="slider-head"><span>Sharpness</span><output id="out-sharpness">0.75</output></div>
+            <input type="range" id="ctrl-sharpness" min="0" max="1.50" step="0.05" value="0.75" />
+          </label>
+
+          <label class="slider-row">
+            <div class="slider-head"><span>Cell Fill</span><output id="out-cellfill">0.58</output></div>
+            <input type="range" id="ctrl-cellfill" min="0" max="0.95" step="0.01" value="0.58" />
+          </label>
+        </section>
+
+        <section class="control-group">
+          <h3>Typography</h3>
+
+          <label class="toggle-row">
+            <span>Edge-matched ASCII glyphs</span>
+            <input type="checkbox" id="ctrl-edges" checked />
+          </label>
+
+          <label class="toggle-row">
+            <span>Show canvas HUD</span>
+            <input type="checkbox" id="ctrl-hud" checked />
+          </label>
+
+          <div class="words-grid">
+            <label class="word-field">
+              <span>Petals</span>
+              <input type="text" id="word-petal" value="peonylightsilk" maxlength="32" spellcheck="false" />
+            </label>
+            <label class="word-field">
+              <span>Threads</span>
+              <input type="text" id="word-thread" value="light" maxlength="32" spellcheck="false" />
+            </label>
+            <label class="word-field">
+              <span>Stems</span>
+              <input type="text" id="word-stem" value="stem" maxlength="32" spellcheck="false" />
+            </label>
+            <label class="word-field">
+              <span>Mist</span>
+              <input type="text" id="word-smoke" value="mist" maxlength="32" spellcheck="false" />
+            </label>
+          </div>
+          <label class="word-field">
+            <span>HUD Signature</span>
+            <input type="text" id="ctrl-username" value="diamondart.dev" maxlength="32" spellcheck="false" />
+          </label>
+        </section>
+
+        <section class="control-group">
+          <h3>Palette</h3>
+          <div id="palette-grid" class="palette-grid"></div>
+        </section>
+
+        <section class="control-group">
+          <h3>Procedural Scene</h3>
+
+          <label class="slider-row">
+            <div class="slider-head"><span>Silk Warp</span><output id="out-silk">5.0</output></div>
+            <input type="range" id="ctrl-silk" min="0" max="14" step="0.5" value="5.0" />
+          </label>
+
+          <div class="seed-row">
+            <label class="word-field seed-field">
+              <span>Seed</span>
+              <input type="number" id="ctrl-seed" value="23" min="0" max="999999" step="1" />
+            </label>
+            <button type="button" id="btn-seed-rand" class="ghost-btn">Shuffle</button>
+          </div>
+
+          <button type="button" id="btn-rerender" class="primary-btn">Regenerate Scene</button>
+        </section>
+
+        <div class="panel-foot">
+          <button type="button" id="btn-reset" class="ghost-btn full-width">Reset to Original Script</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Subtle bottom-right zoom & status hint -->
+    <footer class="hints">
+      <button type="button" id="btn-zoom-reset" class="zoom-pill" hidden title="Reset zoom & pan">100%</button>
+      <span class="hint-text">Scroll zoom · Drag pan · <kbd>L</kbd> loupe · <kbd>S</kbd> split · <kbd>C</kbd> tune</span>
+    </footer>
+  </div>
+
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>

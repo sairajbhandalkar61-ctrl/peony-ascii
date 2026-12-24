@@ -1,0 +1,13 @@
+{
+  "name": "peony-ascii",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Interactive procedural 3D-shaded peony blossoms rendered as luminous ASCII typography.",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
